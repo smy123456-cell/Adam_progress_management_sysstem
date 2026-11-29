@@ -11,6 +11,7 @@
 业务层只负责拼接路径，token 注入与错误处理都在这里。
 """
 import logging
+import os
 import random
 import time
 
@@ -56,6 +57,11 @@ def _backoff(attempt, base=0.5, cap=5.0):
 class FeishuClient:
     def __init__(self, app_id, app_secret):
         self._tokens = TokenManager(app_id, app_secret)
+        # 默认不走系统代理：本机常驻 Clash 等代理，代理没开时 requests 会全部失败，
+        # 而飞书是国内服务，直连即可。需要走代理时设 FEISHU_USE_PROXY=1。
+        self._session = requests.Session()
+        use_proxy = os.environ.get("FEISHU_USE_PROXY", "0").strip().lower() in ("1", "true", "yes")
+        self._session.trust_env = use_proxy
 
     def _headers(self):
         return {
@@ -93,7 +99,7 @@ class FeishuClient:
         last_err = None
         for attempt in range(retries + 1):
             try:
-                resp = requests.request(
+                resp = self._session.request(
                     method, url,
                     headers=self._headers(),
                     params=params,

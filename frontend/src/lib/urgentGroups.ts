@@ -2,8 +2,8 @@ import type { Task, TeamMeta } from '../types'
 import { GROUPS, ROBOTS } from '../config/constants'
 import { daysUntil } from './format'
 
-/** 矩阵单元格的时间紧急度（数字配色用） */
-export type CellLevel = 'normal' | 'soon' | 'critical' | 'overdue'
+/** 矩阵单元格状态：配色只有三种——已完成（蓝）/ 即将超时（黄）/ 超时（红）；normal 表示不紧急、不染色 */
+export type CellLevel = 'done' | 'soon' | 'overdue' | 'normal'
 
 export interface RobotGroup {
   robot: string
@@ -16,12 +16,16 @@ export interface RobotGroup {
 
 export interface MatrixCellData {
   total: number
+  /** 已完成数（蓝色） */
+  done: number
+  /** 即将超时数（黄色，≤7 天到期） */
+  soon: number
   overdue: number
   /** 该组合内的超紧急任务（按截止日期升序） */
   urgent: Task[]
   /** 组内最早截止日期还剩几天（无截止日期为 null） */
   minDaysLeft: number | null
-  /** 单元格时间紧急度：>7 天 normal / ≤7 soon / ≤3 critical / <0 overdue */
+  /** 单元格状态：以最严重的为准（超时 > 即将超时 > 已完成） */
   level: CellLevel
 }
 
@@ -32,6 +36,8 @@ export interface UrgentMatrixRow {
   urgentCount: number
   /** 该兵种下的延期任务总数（行头黄/红频闪依据） */
   overdueCount: number
+  /** 该兵种下的已完成任务数（蓝色） */
+  doneCount: number
   owner: string | null
   ownerFromConfig: boolean
 }
@@ -156,14 +162,16 @@ export function urgentOverview(
   return { groups: groupUrgentByRobot(tasks, meta), total: list.length, fallback }
 }
 
-/** 剩余天数 -> 单元格紧急度：<0 超时 / ≤3 红 / ≤7 黄 / 其它正常（蓝） */
+/** 剩余天数 -> 单元格状态：<0 超时（红）/ ≤7 即将超时（黄）/ 其它正常 */
 export function levelFromDays(days: number | null): CellLevel {
   if (days === null) return 'normal'
   if (days < 0) return 'overdue'
-  if (days <= 3) return 'critical'
-  if (days <= 7) return 'soon'
+  if (days <= SOON_DAYS) return 'soon'
   return 'normal'
 }
+
+/** 「即将超时」的窗口：距截止 ≤7 天算黄色 */
+export const SOON_DAYS = 7
 
 /** 延期数量 -> 行/列头的频闪档次：≥3 红闪，≥2 黄闪，其余不闪 */
 export function overdueBlinkOf(count: number): '' | 'mx-blink-amber' | 'urgent-blink' {
@@ -190,16 +198,27 @@ export function cellLevelOf(tasks: Task[]): { level: CellLevel; minDaysLeft: num
  * - 单元格：该组合的任务总数、已延期数、其中的超紧急任务列表（按截止日期升序）。
  * 兵种/组别取值都先经 team.yaml 的别名归一。
  */
-export function buildUrgentMatrix(tasks: Task[], meta: TeamMeta | null): UrgentMatrixData {
+export function buildUrgentMatrix(
+  tasks: Task[],
+  meta: TeamMeta | null,
+  hiddenNames: string[] = []
+): UrgentMatrixData {
   const robotAliases = meta?.robotAliases ?? {}
   const groupAliases = meta?.groupAliases ?? {}
   const { list: urgentList, fallback } = pickUrgentTasks(tasks)
   const urgentIds = new Set(urgentList.map((t) => t.id))
+  const hidden = new Set(hiddenNames)
 
+  // 已完成的任务也要进矩阵（蓝色），所以只排除「停滞/停止」和「执行人整组被隐藏」的任务
   const active = tasks.filter((t) => {
     const s = t.status || ''
-    return !(s.includes('完成') || s.includes('停滞') || s.includes('停止'))
+    if (s.includes('停滞') || s.includes('停止')) return false
+    const owners = (t.ownerNames?.length ? t.ownerNames : [t.ownerName]).filter(Boolean) as string[]
+    if (owners.length > 0 && owners.every((n) => hidden.has(n))) return false
+    return true
   })
+  const doneOf = (t: Task): boolean =>
+    t.statusKind === 'done' || Boolean(t.actualFinishDate) || (t.status || '').includes('完成')
 
   const canonGroup = (g: string | null | undefined): string => canonicalGroup(g, groupAliases)
 
@@ -209,20 +228,24 @@ export function buildUrgentMatrix(tasks: Task[], meta: TeamMeta | null): UrgentM
   const seenRobots = new Set(active.map((t) => canonicalRobot(t.robot, robotAliases)))
   const seenGroups = new Set(active.map((t) => canonGroup(t.group)))
 
-  // 列：正式组别（保持顺序） + 未登记的组别 + 未指定（永远最后）
-  const extraGroups = [...seenGroups].filter((g) => !baseGroups.includes(g) && g !== '未指定')
-  const columns = [...baseGroups, ...extraGroups]
-  if (seenGroups.has('未指定')) columns.push('未指定')
-
-  // 行：正式兵种（保持顺序） + 未登记的兵种 + 未指定（永远最后）
-  const extraRobots = [...seenRobots].filter((r) => !baseRobots.includes(r) && r !== '未指定')
-  const robots = [...baseRobots, ...extraRobots]
-  if (seenRobots.has('未指定')) robots.push('未指定')
+  // 行/列都只保留**真的有任务**的兵种与组别：空的行列不再占位（2026-11 需求）
+  const columns = [
+    ...baseGroups.filter((g) => seenGroups.has(g)),
+    ...[...seenGroups].filter((g) => !baseGroups.includes(g) && g !== '未指定'),
+    ...(seenGroups.has('未指定') ? ['未指定'] : [])
+  ]
+  const robots = [
+    ...baseRobots.filter((r) => seenRobots.has(r)),
+    ...[...seenRobots].filter((r) => !baseRobots.includes(r) && r !== '未指定'),
+    ...(seenRobots.has('未指定') ? ['未指定'] : [])
+  ]
 
   const owners = robotOwnerMap(active, meta)
 
   const emptyCell = (): MatrixCellData => ({
     total: 0,
+    done: 0,
+    soon: 0,
     overdue: 0,
     urgent: [],
     minDaysLeft: null,
@@ -243,7 +266,13 @@ export function buildUrgentMatrix(tasks: Task[], meta: TeamMeta | null): UrgentM
     const cell = row.get(group)
     if (!cell) continue
     cell.total += 1
-    if (t.overdue) cell.overdue += 1
+    if (doneOf(t)) {
+      cell.done += 1
+    } else if (t.overdue) {
+      cell.overdue += 1
+    } else if (t.dueDate && daysUntil(t.dueDate) <= SOON_DAYS) {
+      cell.soon += 1
+    }
     if (urgentIds.has(t.id)) cell.urgent.push(t)
     if (t.dueDate) {
       const d = daysUntil(t.dueDate)
@@ -256,7 +285,14 @@ export function buildUrgentMatrix(tasks: Task[], meta: TeamMeta | null): UrgentM
       cell.urgent.sort((a, b) =>
         (a.dueDate || '9999-99-99').localeCompare(b.dueDate || '9999-99-99')
       )
-      cell.level = cell.total === 0 ? 'normal' : levelFromDays(cell.minDaysLeft)
+      cell.level =
+        cell.overdue > 0
+          ? 'overdue'
+          : cell.soon > 0
+            ? 'soon'
+            : cell.total > 0 && cell.done === cell.total
+              ? 'done'
+              : levelFromDays(cell.minDaysLeft)
     }
   }
 
@@ -265,12 +301,14 @@ export function buildUrgentMatrix(tasks: Task[], meta: TeamMeta | null): UrgentM
     let total = 0
     let urgentCount = 0
     let overdueCount = 0
+    let doneCount = 0
     for (const g of columns) {
       const cell = rowMap.get(robot)!.get(g)!
       cells[g] = cell
       total += cell.total
       urgentCount += cell.urgent.length
       overdueCount += cell.overdue
+      doneCount += cell.done
     }
     const owner = owners.get(robot) ?? { owner: null, fromConfig: false }
     return {
@@ -279,6 +317,7 @@ export function buildUrgentMatrix(tasks: Task[], meta: TeamMeta | null): UrgentM
       total,
       urgentCount,
       overdueCount,
+      doneCount,
       owner: owner.owner,
       ownerFromConfig: owner.fromConfig
     }

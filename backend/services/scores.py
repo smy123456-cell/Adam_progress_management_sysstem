@@ -112,6 +112,59 @@ def score_of(full, late_days):
     return round(full - PENALTY_PER_DAY * (late_days or 0), 2)
 
 
+# ---------------- 无截止日期任务的补充规则 ----------------
+# 规则来源（2026-11 需求）：
+# 1) 没有「截止日期」的任务，按经过天数每天 +0.02 分，一直累积到完成（或今天）；
+# 2) 这类任务的完成用时还要分档奖惩：
+#    ≤15 天 +3，≤30 天 +2，≤45 天 +1，≤60 天 0，≤75 天 -1，
+#    之后每多 15 天再 -1（"以此类推"）。
+# 有截止日期的任务仍走原来的「周期 × 0.1、完成得满分」规则。
+
+NO_DUE_DAILY = 0.02                       # 每个自然日累积的分
+NO_DUE_TIERS = [(15, 3.0), (30, 2.0), (45, 1.0), (60, 0.0)]  # (用时上限, 加分)
+NO_DUE_STEP_DAYS = 15                     # 超过 60 天后，每 15 天再扣 1 分
+NO_DUE_STEP_POINTS = -1.0
+
+
+def no_due_tier_bonus(days):
+    """无截止日期任务的完成用时奖惩。
+
+    days 为 None（缺开始日期，算不出来）时返回 0，不奖不罚。
+    """
+    if days is None:
+        return 0.0
+    if days < 0:
+        days = 0
+    for limit, bonus in NO_DUE_TIERS:
+        if days <= limit:
+            return bonus
+    # 超过 60 天：61~75 → -1，76~90 → -2，依此类推
+    steps = -(-(days - NO_DUE_TIERS[-1][0]) // NO_DUE_STEP_DAYS)  # 向上取整
+    return round(NO_DUE_STEP_POINTS * steps, 2)
+
+
+def no_due_elapsed_days(task, today=None):
+    """无截止日期任务的经过天数：开始日期 → 完成日期（未完成则到今天）。
+
+    缺「开始日期」时返回 None（无法计算，相关加分按 0 处理）。
+    """
+    start = _parse(task.get("startDate"))
+    if not start:
+        return None
+    end = finish_date(task, today) if is_done(task) else (today or date.today())
+    if not end:
+        end = today or date.today()
+    return max(0, (end - start).days)
+
+
+def no_due_score(task, today=None):
+    """无截止日期任务的得分拆解：{'days','daily','tier','score'}。"""
+    days = no_due_elapsed_days(task, today)
+    daily = round(NO_DUE_DAILY * days, 2) if days is not None else 0.0
+    tier = no_due_tier_bonus(days) if is_done(task) else 0.0
+    return {"days": days, "daily": daily, "tier": tier, "score": round(daily + tier, 2)}
+
+
 def owners_of(task):
     """任务的全部执行人（多人任务：按人数均分计分）。
 
@@ -134,23 +187,36 @@ def owners_of(task):
 def task_score(task, today=None):
     """单任务计分结果。
 
-    当前口径：**已完成一律按未延期处理，全额计入满分**（不看延期天数、不扣分）；
-    未完成记 0；缺完成日期也照常计入。
+    两条分支：
+    - **有截止日期**：沿用原规则——完成即全额计满分（周期 × 0.1），未完成记 0；
+    - **无截止日期**：走新规则——每天累积 0.02 分，完成时再按用时天数分档奖惩，
+      得分 = 每日累积 + 分档奖惩（可能为负）。
     """
     days, estimated = cycle_days(task)
     full = round(days * POINT_PER_DAY, 2)
     done = is_done(task)
+    no_due = _parse(task.get("dueDate")) is None
 
-    if done:
-        # 清零基线里的任务算历史成绩，不计分
-        from services.score_baseline import is_baselined
+    from services.score_baseline import is_baselined
 
-        baselined = is_baselined(task.get("id"))
+    baselined = is_baselined(task.get("id"))
+    daily_points = 0.0
+    tier_bonus = 0.0
+
+    if no_due:
+        # ---- 无截止日期：新规则 ----
+        detail = no_due_score(task, today)
+        daily_points = detail["daily"]
+        tier_bonus = detail["tier"]
+        score = 0.0 if baselined else detail["score"]
+        full = detail["score"]
+        state = "done" if done else ("overdue" if overdue_days(task, today) > 0 else "open")
+        late = finish_overdue_days(task, today)
+    elif done:
         score = 0.0 if baselined else full
         state = "done"
         late = finish_overdue_days(task, today)  # 仅作展示，不参与计分
     else:
-        baselined = False
         score = 0.0
         late = None
         # 未完成：不加分也不扣分；仍标记逾期状态便于看板显示
@@ -171,6 +237,11 @@ def task_score(task, today=None):
         "ownerCount": len(owners),
         # True = 清零基线里的历史任务，不参与新积分
         "baselined": baselined,
+        # 无截止日期任务的新规则拆解（有截止日期时为 0 / False）
+        "noDue": no_due,
+        "dailyPoints": daily_points,
+        "tierBonus": tier_bonus,
+        "elapsedDays": no_due_elapsed_days(task, today) if no_due else None,
     }
 
 
@@ -488,6 +559,11 @@ def scores_payload(tasks, today=None):
             "pointPerDay": POINT_PER_DAY,
             "penaltyPerDay": PENALTY_PER_DAY,
             "defaultCycleDays": DEFAULT_CYCLE_DAYS,
+            # 无截止日期任务的新规则（前端用于规则说明/提示）
+            "noDueDaily": NO_DUE_DAILY,
+            "noDueTiers": [{"maxDays": d, "bonus": b} for d, b in NO_DUE_TIERS],
+            "noDueStepDays": NO_DUE_STEP_DAYS,
+            "noDueStepPoints": NO_DUE_STEP_POINTS,
         },
         "pendingDate": {
             "count": len(pending),

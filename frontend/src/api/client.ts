@@ -7,6 +7,7 @@ import type {
   RobotSummary,
   ScoresPayload,
   ScorePeriodKey,
+  SeasonPayload,
   ScoreScopeKey,
   ScoreTrendPayload,
   Task,
@@ -83,6 +84,11 @@ export const api = {
   setTaskStatus: (id: string, status: TaskStatusKind | null) =>
     post<{ status: string; task: Task }>(`/api/tasks/${encodeURIComponent(id)}/status`, { status }),
   scores: () => get<ScoresPayload>('/api/scores'),
+  /** 赛季节点（完整形态/联盟赛/区域赛）与实时剩余天数 */
+  season: () => get<SeasonPayload>('/api/season'),
+  /** 调整某个比赛节点的日期，返回重算后的剩余时间 */
+  setSeasonDate: (id: string, date: string) =>
+    post<SeasonPayload & { status: string }>('/api/season', { id, date }),
   scoreTrend: (scope: ScoreScopeKey, period: ScorePeriodKey) =>
     get<ScoreTrendPayload>(`/api/scores/trend?scope=${scope}&period=${period}`),
   dashboard: () => get<Dashboard>('/api/dashboard'),

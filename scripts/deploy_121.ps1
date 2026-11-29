@@ -102,6 +102,26 @@ $stop = Invoke-Remote "schtasks /end /tn $TaskName"
 Say ("  停止: " + $(if ($stop.Ok) { "已发出停止指令" } else { "失败 -> " + ($stop.Out -replace "\s+"," ") }))
 # 给 Windows 一点时间释放 8080
 $wait = Invoke-Remote 'ping -n 5 127.0.0.1 >nul & echo WAITED'
+# schtasks /end 有时杀不掉 python 子进程；而 Windows 的 SO_REUSEADDR 允许新旧两个进程
+# 同时监听 8080，请求就会随机落到旧代码上（症状：接口一会儿是新的一会儿是旧的）。
+# 所以这里按端口把残留的监听进程彻底清掉，再启动。
+$portsOut = (Invoke-Remote 'netstat -ano').Out
+$leftPids = @()
+foreach ($line in ($portsOut -split "`n")) {
+    if ($line -match ':8080\s' -and $line -match 'LISTENING') {
+        $pidText = ($line.Trim() -split '\s+')[-1]
+        if ($pidText -match '^\d+$') { $leftPids += $pidText }
+    }
+}
+$leftPids = $leftPids | Sort-Object -Unique
+if ($leftPids.Count -gt 0) {
+    foreach ($lp in $leftPids) { $null = Invoke-Remote "taskkill /F /PID $lp /T" }
+    Say ("  已清理残留进程: " + ($leftPids -join ', ')) 'Yellow'
+    $null = Invoke-Remote 'ping -n 4 127.0.0.1 >nul'
+} else {
+    Say '  端口已释放'
+}
+
 $start = Invoke-Remote "schtasks /run /tn $TaskName"
 Say ("  启动: " + $(if ($start.Ok) { "已发出启动指令" } else { "失败 -> " + ($start.Out -replace "\s+"," ") }))
 
@@ -133,6 +153,15 @@ if (-not $health) {
 }
 
 # ---------------------------------------------------------------- 5. 完成
+# 确认 8080 上只剩一个监听进程（防止旧实例残留导致新旧代码混跑）
+$listenLines = @(((Invoke-Remote 'netstat -ano').Out -split "`n") |
+    Where-Object { $_ -match ':8080\s' -and $_ -match 'LISTENING' })
+if ($listenLines.Count -gt 1) {
+    Say ("  [警告] 8080 上有 $($listenLines.Count) 个监听进程，可能还有旧实例残留") 'Yellow'
+} else {
+    Say ("  8080 监听进程数: $($listenLines.Count)（正常）") 'Green'
+}
+
 Step "5/5 部署完成"
 
 Say "  地址     : http://${RemoteHost}:8080/"

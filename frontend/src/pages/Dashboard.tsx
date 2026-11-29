@@ -11,11 +11,34 @@ import TaskFeed from '../components/TaskFeed'
 import UncheckedTicker from '../components/UncheckedTicker'
 import { daysUntil } from '../lib/format'
 import { seasonMilestones } from '../config/season'
-import type { Milestone, Task } from '../types'
+import { api } from '../api/client'
+import type { Milestone, SeasonPayload, Task } from '../types'
 
 export default function Dashboard() {
   const { dashboard, tasks, loading } = useData()
   const [selected, setSelected] = useState<Task | null>(null)
+  const [season, setSeason] = useState<SeasonPayload | null>(null)
+
+  // 赛季节点改由后端下发：日期在界面上可改，改完剩余天数立刻重算
+  useEffect(() => {
+    let alive = true
+    api
+      .season()
+      .then((s) => {
+        if (alive) setSeason(s)
+      })
+      .catch(() => {
+        /* 拿不到就用前端默认值兜底 */
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const saveSeasonDate = async (id: string, date: string) => {
+    const next = await api.setSeasonDate(id, date)
+    setSeason(next)
+  }
 
   // 过滤掉已停滞 / 已完成的任务（只展示进行中的安排）
   const activeTasks = useMemo(
@@ -47,18 +70,28 @@ export default function Dashboard() {
       .map((x) => x.t)
       .slice(0, 40)
   }, [activeTasks])
-  const milestones = useMemo<Milestone[]>(
-    () =>
-      seasonMilestones.map((m) => ({
+  const milestones = useMemo<Milestone[]>(() => {
+    const fromApi = season?.milestones
+    if (fromApi && fromApi.length > 0) {
+      return fromApi.map((m) => ({
         id: m.id,
         name: m.name,
         date: m.date,
-        daysLeft: daysUntil(m.date),
-        overdue: daysUntil(m.date) < 0,
+        daysLeft: m.daysLeft,
+        overdue: m.overdue,
         note: m.note
-      })),
-    []
-  )
+      }))
+    }
+    // 后端不可用时回落到前端常量（保持大屏不空）
+    return seasonMilestones.map((m) => ({
+      id: m.id,
+      name: m.name,
+      date: m.date,
+      daysLeft: daysUntil(m.date),
+      overdue: daysUntil(m.date) < 0,
+      note: m.note
+    }))
+  }, [season])
 
   return (
     <div className="p-5 space-y-4 max-w-[1500px]">
@@ -69,7 +102,7 @@ export default function Dashboard() {
       {/* 今日未打卡名单：倒计时上方，黑色醒目滚动 */}
       <UncheckedTicker />
 
-      <CountdownRow milestones={milestones} />
+      <CountdownRow milestones={milestones} onSaveDate={saveSeasonDate} />
 
       {/* 明日最紧急：红色频闪 + 可直接编写（可开关） */}
       <div className="anim-enter-slow" style={{ animationDelay: '80ms' }}>

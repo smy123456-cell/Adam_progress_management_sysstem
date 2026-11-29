@@ -130,18 +130,29 @@ def compute_timeline(tasks, horizon=7):
 
 
 def compute_matrix(tasks):
-    robots = list(ALLOWED_ROBOTS) + [None]
-    rows = {r: {g: {"total": 0, "overdue": 0} for g in ALLOWED_GROUPS} for r in robots}
+    """兵种 × 组别 分布矩阵。
+
+    规则（2026-11 需求）：**只输出真的有任务的组合**——没有任何任务的行/列不再占位，
+    避免界面上一大片空格子；每个格子按三种状态计数：
+    已完成(done) / 即将超时(soon) / 超时(overdue)。
+    """
+    rows = {}
     for t in tasks:
         g = t.get("group")
         r = t.get("robot")
         if g not in ALLOWED_GROUPS:
             continue
-        if r not in rows:
-            rows[r] = {gg: {"total": 0, "overdue": 0} for gg in ALLOWED_GROUPS}
-        rows[r][g]["total"] += 1
+        row = rows.setdefault(r, {})
+        cell = row.get(g)
+        if cell is None:
+            cell = row[g] = {"total": 0, "overdue": 0, "done": 0, "soon": 0}
+        cell["total"] += 1
         if t.get("overdue"):
-            rows[r][g]["overdue"] += 1
+            cell["overdue"] += 1
+        if t.get("actualFinishDate") or "完成" in (t.get("status") or ""):
+            cell["done"] += 1
+        elif _due_soon(t):
+            cell["soon"] += 1
     return [{"robot": r, "cells": rows[r]} for r in rows]
 
 

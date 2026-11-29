@@ -162,6 +162,31 @@ export interface Milestone {
   note?: string
 }
 
+/** 赛季节点（来自后端 /api/season，日期可在界面直接调整） */
+export interface SeasonMilestone {
+  id: string
+  name: string
+  date: string
+  note?: string
+  daysLeft: number
+  overdue: boolean
+  /** 人话版剩余时间："还有 118 天" / "已过 3 天" */
+  remainingText: string
+  /** 赛季进度 0~1（seasonStart → 该节点） */
+  progress: number
+  /** true = 用户改过日期，不是默认值 */
+  custom?: boolean
+}
+
+export interface SeasonPayload {
+  seasonStart: string
+  today: string
+  milestones: SeasonMilestone[]
+  constants?: {
+    defaultMilestones: { id: string; name: string; date: string; note?: string }[]
+  }
+}
+
 export interface MatrixCell {
   total: number
   overdue: number

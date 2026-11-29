@@ -40,7 +40,7 @@ from config.team_config import (  # noqa: E402
     TOTAL_OWNERS,
 )
 from services import aggregates  # noqa: E402
-from services.sources import DataStore  # noqa: E402
+from services.sources import DataSourceError, DataStore  # noqa: E402
 
 # 精选文档列表：优先读真实配置 featured_docs.py（.gitignore 已忽略，不入库）；
 # 开源用户 clone 后无该文件，回退到示例配置 featured_docs.example.py。
@@ -183,6 +183,36 @@ def api_tomorrow_note():
     return jsonify({"status": "ok", **panel, "digest": tomorrow.digest(store.get_tasks())})
 
 
+@app.get("/api/season")
+def api_season():
+    """本赛季关键节点（完整形态 / 联盟赛 / 区域赛）+ 实时剩余天数。
+
+    日期不再是前端常量，改一次不用重新编译：POST /api/season 即可。
+    """
+    from services import season
+
+    return jsonify(season.payload())
+
+
+@app.post("/api/season")
+def api_season_update():
+    """调整比赛节点日期（body: {"id": "league", "date": "2027-04-10"}）。
+
+    改完立刻返回新的 daysLeft / progress，前端无需重算。
+    """
+    from services import season
+
+    body = request.get_json(silent=True) or {}
+    try:
+        data = season.update(body.get("id"), body.get("date"))
+    except ValueError as e:
+        return jsonify({"status": "error", "message": str(e)}), 400
+    except Exception as e:
+        app.logger.warning("season update error: %s", e)
+        return jsonify({"status": "error", "message": str(e)}), 500
+    return jsonify({"status": "ok", **data})
+
+
 @app.get("/api/scores/trend")
 def api_scores_trend():
     """得分增长曲线：scope=person|robot|group，period=day|week|month。"""
@@ -230,16 +260,26 @@ def api_worktime():
     range_key = request.args.get("range", "week")
     if range_key not in ("week", "month"):
         range_key = "week"
-    return jsonify(
-        aggregates.compute_worktime_leaderboard(store.get_worktime_records(), range_key)
-    )
+    try:
+        return jsonify(
+            aggregates.compute_worktime_leaderboard(store.get_worktime_records(), range_key)
+        )
+    except DataSourceError as e:
+        # 飞书不可用时不阻塞看板，返回空榜并由前端显示错误提示
+        app.logger.warning("worktime 不可用，返回空: %s", e)
+        return jsonify({"range": range_key, "people": [], "error": "数据源暂不可用"})
 
 
 @app.get("/api/worktime/unchecked")
 def api_unchecked():
     from datetime import date
 
-    return jsonify({"names": store.get_unchecked(), "date": date.today().isoformat()})
+    try:
+        names = store.get_unchecked()
+    except DataSourceError as e:
+        app.logger.warning("unchecked 不可用，返回空: %s", e)
+        names = []
+    return jsonify({"names": names, "date": date.today().isoformat()})
 
 
 @app.get("/api/duty")

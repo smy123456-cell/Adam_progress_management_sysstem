@@ -6,19 +6,19 @@ import { buildUrgentMatrix, overdueBlinkOf, type CellLevel } from '../lib/urgent
 import { fmtDate } from '../lib/format'
 import type { Task } from '../types'
 
-/** 单元格数字配色：>7 天蓝 / ≤7 天黄 / ≤3 天红 / 超时红闪 */
+/** 单元格配色只有三种：已完成（蓝）/ 即将超时（黄）/ 超时（红）；normal 为不紧急的常规色 */
 const LEVEL_CLASS: Record<CellLevel, string> = {
-  normal: 'text-accent-bright',
+  done: 'text-sky-400',
   soon: 'text-amber-400',
-  critical: 'text-red-500',
-  overdue: 'text-red-500 mx-num-blink'
+  overdue: 'text-red-500 mx-num-blink',
+  normal: 'text-accent-bright'
 }
 
 const LEVEL_TEXT: Record<CellLevel, string> = {
-  normal: '正常',
-  soon: '≤7天',
-  critical: '≤3天',
-  overdue: '已超时'
+  done: '已完成',
+  soon: '即将超时',
+  overdue: '已超时',
+  normal: '进行中'
 }
 
 /**
@@ -29,9 +29,12 @@ const LEVEL_TEXT: Record<CellLevel, string> = {
  * 点单元格 -> 任务中心按该组合过滤；点任务编号 -> 打开任务详情抽屉。
  */
 export default function UrgentMatrix({ onOpen }: { onOpen: (t: Task) => void }) {
-  const { tasks, meta } = useData()
+  const { tasks, meta, hiddenMembers } = useData()
   const nav = useNavigate()
-  const data = useMemo(() => buildUrgentMatrix(tasks, meta), [tasks, meta])
+  const data = useMemo(
+    () => buildUrgentMatrix(tasks, meta, hiddenMembers),
+    [tasks, meta, hiddenMembers]
+  )
 
   const goTasks = (robot: string, group: string) => {
     const params = new URLSearchParams()
@@ -42,6 +45,9 @@ export default function UrgentMatrix({ onOpen }: { onOpen: (t: Task) => void }) 
 
   const grandTotal = data.rows.reduce((s, r) => s + r.total, 0)
   const grandUrgent = data.rows.reduce((s, r) => s + r.urgentCount, 0)
+  const grandDone = data.rows.reduce((s, r) => s + r.doneCount, 0)
+  const grandOverdue = data.rows.reduce((s, r) => s + r.overdueCount, 0)
+  const empty = data.columns.length === 0 || data.rows.length === 0
 
   return (
     <div className="panel hud-frame px-3 py-2 anim-enter-slow">
@@ -52,7 +58,23 @@ export default function UrgentMatrix({ onOpen }: { onOpen: (t: Task) => void }) 
         </span>
         <span className="text-[10px] text-red-400 font-bold">
           {data.fallback ? '重要紧急·已延期 ' : ''}
-          超紧急 {grandUrgent} 项 / 进行中 {grandTotal} 项
+          超紧急 {grandUrgent} 项 / 共 {grandTotal} 项
+        </span>
+      </div>
+
+      {/* 三色图例：只表示三种状态 */}
+      <div className="mb-1.5 flex items-center gap-3 text-[10px] num-mono">
+        <span className="flex items-center gap-1">
+          <i className="inline-block w-2 h-2 rounded-full bg-sky-400" />
+          <span className="text-sky-400">已完成 {grandDone}</span>
+        </span>
+        <span className="flex items-center gap-1">
+          <i className="inline-block w-2 h-2 rounded-full bg-amber-400" />
+          <span className="text-amber-400">即将超时</span>
+        </span>
+        <span className="flex items-center gap-1">
+          <i className="inline-block w-2 h-2 rounded-full bg-red-500" />
+          <span className="text-red-500">超时 {grandOverdue}</span>
         </span>
       </div>
 
@@ -65,6 +87,11 @@ export default function UrgentMatrix({ onOpen }: { onOpen: (t: Task) => void }) 
         </div>
       )}
 
+      {empty ? (
+        <div className="py-6 text-center text-[11px] text-base-400">
+          当前没有可展示的任务 —— 没有任务的兵种 / 组别不会出现在矩阵里
+        </div>
+      ) : (
       <div className="overflow-x-auto">
         <table className="w-full text-center text-[12px] border-separate border-spacing-0">
           <thead>
@@ -259,13 +286,14 @@ export default function UrgentMatrix({ onOpen }: { onOpen: (t: Task) => void }) 
           </tfoot>
         </table>
       </div>
+      )}
 
       <div className="mt-1 flex items-center gap-3 text-[9px] text-base-400 flex-wrap">
         <span>数字＝任务数</span>
-        <span className="text-accent-bright">蓝＝全部 &gt;7 天</span>
-        <span className="text-amber-400">黄＝有 ≤7 天</span>
-        <span className="text-red-500">红＝有 ≤3 天</span>
-        <span className="text-red-500 mx-num-blink">闪红＝有超时</span>
+        <span className="text-sky-400">蓝＝已完成</span>
+        <span className="text-amber-400">黄＝即将超时（≤7 天）</span>
+        <span className="text-red-500">红＝已超时</span>
+        <span>没任务的兵种 / 组别不显示</span>
         <span className="bg-red-500/[0.07] px-1 rounded">红底＝含超紧急</span>
         <span className="mx-blink-amber px-1 rounded">行/列头黄闪＝延期≥2</span>
         <span className="urgent-blink px-1 rounded">行/列头红闪＝延期≥3</span>

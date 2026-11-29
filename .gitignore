@@ -69,3 +69,6 @@ public/promo_videos/
 # ç¼–è¾‘å™¨
 .vscode/
 .idea/
+
+# ±¾»ú×¨ÓÃ½Å±¾£¨º¬¾ø¶ÔÂ·¾¶£¬²»Èë¿â£©
+push_to_github.bat

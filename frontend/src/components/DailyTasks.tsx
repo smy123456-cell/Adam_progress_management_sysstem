@@ -138,6 +138,9 @@ export default function DailyTasks() {
       <div className="panel hud-frame px-3 py-1.5 flex items-center gap-2 anim-enter-slow opacity-80">
         <PowerOff size={13} className="text-base-400 shrink-0" />
         <span className="text-[12px] font-bold text-base-400">{section.title}</span>
+        <span className="text-[13px] font-black tracking-[0.22em] text-accent-bright drop-shadow-[0_0_10px_rgba(56,189,248,0.45)]">
+          今日事，今日毕
+        </span>
         <span className="text-[10px] text-base-500">栏目已关闭</span>
         <span className="ml-auto text-[10px] text-base-400 num-mono">
           {dailyTasks.date} · {dailyTasks.weekday}
