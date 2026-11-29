@@ -1,0 +1,74 @@
+# =========================================================
+# 每日任务配置（首页「每日任务」一栏）
+# =========================================================
+# 复制为 daily_tasks.yaml 后修改；仓库只提交本示例文件。
+#
+# 任务不固定：每天可以不一样。三种来源，优先级从高到低：
+#   1. days.<日期>  —— 那天专用的清单（写空列表 [] 表示当天没有任务）
+#   2. source: feishu —— 从飞书多维表格筛「日期 = 今天」的记录（需填 app_token/table_id）
+#   3. tasks（source: local）—— 按 weekdays 匹配今天
+# 飞书读取失败会自动回退到本地配置，不会让首页报错。
+
+# 栏目级开关：首页整栏的开启 / 关闭
+# 注意：栏目**每天默认关闭**，只有当天在首页人工点「开启栏目」才显示，
+# 过零点自动收起。这里的 enabled 已不再作为默认值使用，只取 title。
+section:
+  enabled: false
+  title: 每日任务
+
+# 任务来源：local（本文件）| feishu（多维表格）
+source: local
+
+# source: feishu 时生效。表里每行一条任务，用「日期」列筛当天。
+feishu:
+  app_token: ""
+  table_id: ""
+  # 表头列名，和你多维表格里的实际列名保持一致
+  fields:
+    date: 日期
+    name: 任务
+    owner: 负责人
+    time: 时间
+    note: 说明
+
+# 默认任务：source: local 时按 weekdays 匹配（1=周一 … 7=周日）
+tasks:
+  - id: standup
+    name: 每日站会
+    owner: 邵明宇
+    time: "09:00"
+    note: 各组同步昨日进展与今日计划
+    weekdays: [1, 2, 3, 4, 5]
+
+  - id: progress-update
+    name: 更新任务进展
+    owner: 吕柯辉
+    time: "18:00"
+    note: 下班前把飞书任务表的最新进展补齐
+    weekdays: [1, 2, 3, 4, 5]
+
+  - id: joint-debug
+    name: 整车联调
+    owner: 孙浩源
+    time: "20:00"
+    note: 机械 / 电控 / 算法三方联调，记录阻塞项
+    weekdays: [1, 2, 3, 4, 5, 6]
+
+  - id: weekly-review
+    name: 周进度复盘
+    owner: 何伟程
+    time: "20:30"
+    note: 汇总本周完成项与下周计划
+    weekdays: [7]
+
+# 按日期指定当天清单（覆盖上面的 tasks）。
+# 适合「今天临时加了几件事」或「明天一整天没任务」。
+# days:
+#   2026-11-30:
+#     - id: pre-match-check
+#       name: 赛前整车检查
+#       owner: 孙浩源
+#       time: "08:30"
+#       note: 重点查供电与通信
+#   2026-12-01: []          # 这天不排任何每日任务
+days: {}
